@@ -1,126 +1,89 @@
-# Lab 4 - Advanced Spring Data JPA (Custom Queries & Dynamic Pagination)
+# Lab 5 & 6 - Spring Security (Authentication & Role-Based Authorization)
 
 ## Course Information
 **Course:** CPAN 228  
-**Topic:** Custom Repository Queries & Pagination with Spring Data JPA
+**Topic:** Spring Security — Authentication, Authorization & SecurityFilterChain
 
 ## Overview
-In Lab 3 you converted the in-memory **WatchEvent** system into a persistent JPA database system. Now you'll take it further by implementing custom repository methods using both derived queries and `@Query` annotations. You'll then refactor the `WatchEventController` to support pagination and multi-criteria sorting, and finally update the `events.html` template with search, sorting, and pagination controls. You can use the `home.html` (which shows participating Teams) as a reference!
+In Lab 4 you built custom queries and pagination on top of the existing WatchEvent/Team application. In this lab you will secure that same application using Spring Security.
+
+The project already has home, matches, and watch event pages built. However, you will need to create a simple login page and a user registration flow. Your job is to wire up the security layer: add the dependency, configure the filter chain, implement user loading, protect the right routes, and make sure regular users cannot access admin pages.
+
+By the end of this lab, unauthenticated users will be redirected to login, regular Users will only be able to reach their own pages (viewing matches and events), and Admins will have full access to Match and Watch Event management (adding matches and creating events) — including the H2 console.
+
+## Domain Model
+| Role | Who they are | What they can access |
+|---|---|---|
+| USER | Self-registered users | Dashboard / lists only (`/`, `/events`, `/matches`, `/about`) |
+| ADMIN | Seeded on startup | Everything — create-event, create-match, H2 console |
 
 ## Getting Started
-Follow the standard workflow below to begin your lab assignment:
-
 ### GitHub Setup
-1. **Fork the Repository** on GitHub to your account.
-2. **Clone Your Fork** locally:
+1. **Create a Feature Branch**
    ```bash
-   git clone https://github.com/YOUR-USERNAME/world-cup-fan-hub.git
-   cd world-cup-fan-hub
+   git checkout -b feature/lab5-yourname
    ```
-3. **Create a Feature Branch** for Lab 4:
+2. **Run the Starter Project**
    ```bash
-   git checkout -b feature/lab4-yourname
+   mvn spring-boot:run
    ```
-   *(e.g., `feature/lab4-john-doe`)*
 
 ---
 
-## Reference Examples in Codebase
-As part of the lecture demo, the `Team` model has been fully configured to support search, custom queries, pagination, and sorting:
-- **Custom JPA Queries:** Check [TeamRepositoryJpa.java](file:///src/main/java/com/cpan228/World/Cup/Event/Hub/repository/TeamRepositoryJpa.java) for examples of derived query methods (e.g., `findByNameContainingIgnoreCase`, `findByRankLessThan`) and custom `@Query` JPQL queries (e.g., `findEliteTeams`, `findTopTeams`).
-- **Pagination & Sorting Controller Logic:** Check [TeamController.java](file:///src/main/java/com/cpan228/World/Cup/Event/Hub/controllers/TeamController.java) to see how page requests, sorting directions, and query filters are handled.
-- **Thymeleaf Template Integration:** Check [home.html](file:///src/main/resources/templates/home.html) for search form filters, column-header sorting toggles, and bootstrap-styled pagination controls.
+## Lab 5 & 6 Assignment
 
----
+### Part 1 — Add the Spring Security Dependency
+Open `pom.xml` and add two dependencies inside the `<dependencies>` block:
+- `spring-boot-starter-security` from the `org.springframework.boot` group
+- `thymeleaf-extras-springsecurity6` from the `org.thymeleaf.extras` group
 
-## Lab 4 Assignment
+### Part 2 — Update the User Entity
+Create a `User` entity that will serve as the application's user. It needs fields to support authentication:
+- `id`
+- `username`
+- `password` (BCrypt-encoded)
+- `role` (e.g. "USER" or "ADMIN")
 
-In this lab, you will implement pagination, sorting, search, and custom queries for the **WatchEvent** system.
+### Part 3 — Implement UserDetailsService
+Create a new class called `UserDetailsService` in your service package. It should:
+- Implement the `UserDetailsService` interface from Spring Security
+- Be annotated with `@Service`
+- `@Autowired` your `UserRepository`
+- Override the `loadUserByUsername` method to look up a `User` by username from the database
+- Return a Spring Security `UserDetails` object built from the User's username, password, and role.
+  - Hint: Use the `User` builder from `org.springframework.security.core.userdetails`. Call `.roles(user.getRole())`.
 
-### Part 1 — Add Custom Query Methods to WatchEventRepository
-Open `WatchEventRepository` and add the following custom methods to support searching and filtering watch events:
+If no user is found, throw a `UsernameNotFoundException`.
 
-#### Derived Query Methods (use Spring Data method naming convention):
-1. **`findByTitleContainingIgnoreCase(String title, Pageable pageable)`**
-   - Returns watch events whose title contains the search term (case-insensitive).
-   - Returns a `Page<WatchEvent>`.
-2. **`findByCapacityGreaterThan(int capacity, Pageable pageable)`**
-   - Returns watch events with capacity greater than the specified value.
-   - Returns a `Page<WatchEvent>`.
+### Part 4 — Create the SecurityConfig
+Create a new class called `SecurityConfig` in a config package:
+- Be annotated with `@Configuration` and `@EnableWebSecurity`
+- Define a `PasswordEncoder` bean that uses `BCryptPasswordEncoder`
+- Define a `SecurityFilterChain` bean that configures the following rules (in order):
+  - `/login`, `/register`, `/css/**`, `/js/**` -> Everyone (no login required)
+  - `/create-event`, `/create-match` -> `ADMIN` only
+  - `/h2-console/**` -> `ADMIN` only
+  - Everything else -> Any authenticated user
+- Configure form login to use `/login` as the login page and redirect to `/` on success
+- Configure logout to redirect to `/login?logout` on success
+- Disable the `X-Frame-Options` header and disable CSRF for the H2 console path.
 
-#### `@Query` Methods (use JPQL):
-3. **`findLargestEvents(Pageable pageable)`**
-   - Use a custom JPQL query: `SELECT e FROM WatchEvent e ORDER BY e.capacity DESC`
-   - Returns the largest events ranked by capacity (descending).
-   - Returns a `Page<WatchEvent>`.
-4. **`findEventsByVenueAndCapacity(String venue, int minCapacity, Pageable pageable)`**
-   - Use a custom JPQL query with two parameters: `SELECT e FROM WatchEvent e WHERE e.venue LIKE %?1% AND e.capacity >= ?2 ORDER BY e.eventTime ASC`
-   - Finds events whose venue matches the search term (partial match) and have a capacity of at least the specified minimum, ordered by event date/time.
-   - Returns a `Page<WatchEvent>`.
+### Part 5 — Create the Login Page
+- Create `login.html` under `src/main/resources/templates/`
+- Build an HTML form that POSTs to `/login` with `username` and `password` inputs
+- Add a controller method to serve the login view (`GET /login`)
 
----
+### Part 6 — Create Registration Flow
+- Implement `GET /register` and `POST /register` in `UserController` (or `RegistrationController`)
+- Create `register.html` template
+- Encode the password with `BCrypt` before saving to database
+- Assign the role "USER" to self-registered users
 
-### Part 2 — Refactor WatchEventController for Pagination & Sorting
-Update the `WatchEventController` to handle the following request parameters and route requests to the appropriate repository queries:
+### Part 7 — Seed an Admin User with DataLoader
+- Create a `DataLoader` implementing `ApplicationRunner`
+- Check if a user with username "admin" exists; if not, seed them with password "admin123" and role "ADMIN"
 
-1. **Pagination Parameters:** `@RequestParam` for `page` (default: 0) and `size` (default: 5).
-2. **Sorting Parameters:** `@RequestParam` for `sort` (default: "id") and `direction` (default: "ASC").
-   - Allow sorting by: `id`, `title`, `venue`, `capacity`, `eventTime`.
-3. **Search & Filter Parameters:**
-   - `@RequestParam` for `search` (optional search string).
-   - `@RequestParam` for `filterType` (default: "all") to choose which custom query to use:
-     - `title` → Use `findByTitleContainingIgnoreCase()`
-     - `capacity` → Use `findByCapacityGreaterThan()` (parse the `search` input as an integer; default to `0` if format is invalid)
-     - `largest` → Use `findLargestEvents()`
-     - `venueCapacity` → Use `findEventsByVenueAndCapacity()` (pass `search` as the venue query, and a fixed capacity limit like `10` or `20` as the minimum capacity)
-     - Default: Show all events using `findAll(pageable)`.
-
-Pass these attributes to the Thymeleaf model:
-- `events` (List of watch events on the current page, i.e., `eventPage.getContent()`)
-- `totalPages`, `totalElements`, `currentPage`, `pageSize`
-- `hasPrevious`, `hasNext`
-- `search`, `sort`, `direction`, `filterType`
-
----
-
-### Part 3 — Update events.html Template
-Update the `events.html` template to support filtering, sorting, and pagination controls. Use `home.html` as a reference!
-
-1. **Search/Filter Form at the top:**
-   - Add a text input for search.
-   - Add a dropdown selection for filter types (All, By Title, By Capacity, Largest, Venue & Min Capacity).
-   - Add Search and Reset buttons. Make sure fields preserve their selected values on submission.
-2. **Sorting Controls:**
-   - Add clickable sorting links at the top of the event listing or headers to sort by: Title, Venue, Capacity, and Event Time.
-   - Toggle between `ASC` and `DESC` on click, and display indicator arrows (↑ or ↓) representing the active sort column and direction.
-3. **Pagination Navigation:**
-   - Add Bootstrap-styled navigation buttons: First, Previous, Page Numbers, Next, and Last.
-   - Display a text block such as: "Page X of Y (Z total events)".
-   - Make sure Thymeleaf parameter paths preserve all query parameters (search, filterType, sort, direction, size) during pagination clicks.
-
----
-
-## Testing Your Work
-Verify each of the following manually:
-1. **Create & List** — Create a valid watch event and confirm it appears in the paginated list.
-2. **Pagination** — Set small page sizes (e.g. `size=2`) and verify navigation links.
-3. **Sorting** — Click sorting controls for Title, Capacity, and Event Time and verify the list ordering.
-4. **Search by Title** — Enter a partial title in the search box, select "By Title", and verify results.
-5. **Filter by Capacity** — Select "By Capacity", search for a capacity threshold (e.g. 50), and verify the list.
-6. **Largest Events** — Select "Largest" and confirm events rank by capacity descending.
-7. **Venue & Capacity** — Select "Venue & Min Capacity", enter a venue search query, and verify the filtered result.
-
----
-
-## Development Workflow
-```bash
-# Run the app
-mvn spring-boot:run
-
-# Commit your changes
-git add .
-git commit -m "Lab 4: Implement custom repository queries with pagination and sorting for WatchEvent"
-
-# Push to your fork
-git push origin feature/lab4-yourname
-```
+### Part 8 — Protect the Navigation Links in Thymeleaf
+- Add the namespace `xmlns:sec="http://www.thymeleaf.org/extras/spring-security"` to `navbar.html`
+- Use `sec:authorize="hasRole('ADMIN')"` to wrap the create links and H2 links
+- Add a logout button visible to all authenticated users using `sec:authorize="isAuthenticated()"`
