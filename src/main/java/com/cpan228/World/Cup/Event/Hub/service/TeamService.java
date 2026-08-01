@@ -33,7 +33,7 @@ public class TeamService {
 
     }
 
-    // Custom methods
+  
 
     public Page<Team> getTeams(Pageable pageable) {
 
